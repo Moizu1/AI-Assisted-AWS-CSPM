@@ -1,134 +1,161 @@
 from unittest.mock import patch, MagicMock
 
-from app.services.scan_orchestrator import run_full_scan
+from app.services import scan_orchestrator
 
 
-@patch("app.services.scan_orchestrator.SessionLocal")
-@patch("app.services.scan_orchestrator.save_scan_results")
-@patch("app.services.scan_orchestrator.EBSScanner")
-@patch("app.services.scan_orchestrator.CloudTrailScanner")
-@patch("app.services.scan_orchestrator.S3Scanner")
-@patch("app.services.scan_orchestrator.RDSScanner")
-@patch("app.services.scan_orchestrator.EC2Scanner")
-@patch("app.services.scan_orchestrator.IAMScanner")
-@patch("app.services.scan_orchestrator.AWSClient")
-def test_scan_partial_when_scanner_fails(
-    mock_aws_client,
-    mock_iam,
-    mock_ec2,
-    mock_rds,
-    mock_s3,
-    mock_cloudtrail,
-    mock_ebs,
-    mock_save,
-    mock_session,
-):
-    # Mock the database session.
-    mock_db = mock_session.return_value
+def run_mock_scan(simulate_rds_failure=False):
 
-    # Make IAM return one sample finding.
-    sample_finding = MagicMock()
-    sample_finding.resource_name = "test-user"
-    mock_iam.return_value.scan.return_value = [sample_finding]
+    db = MagicMock()
 
-    # Simulate an RDS scanner failure.
-    mock_rds.return_value.scan.side_effect = Exception(
-        "Simulated RDS scan failure"
-    )
+    aws_connection = MagicMock()
+    aws_connection.id = 1
+    aws_connection.role_arn = "arn:aws:iam::123456789012:role/TestRole"
+    aws_connection.external_id = "test-external-id"
+    aws_connection.region = "us-east-1"
 
-    # Make the other scanners succeed with no findings.
-    mock_ec2.return_value.scan.return_value = []
-    mock_s3.return_value.scan.return_value = []
-    mock_cloudtrail.return_value.scan.return_value = []
-    mock_ebs.return_value.scan.return_value = []
+    temporary_credentials = {
+        "aws_access_key_id": "test-access-key",
+        "aws_secret_access_key": "test-secret-key",
+        "aws_session_token": "test-session-token",
+    }
 
-    # Mock the risk-scoring service.
-    with patch(
-        "app.services.scan_orchestrator.RiskScoringService"
-    ) as mock_risk_service:
-        # Mock the saved scan record.
+    with patch.object(
+        scan_orchestrator,
+        "get_temporary_credentials",
+        return_value=temporary_credentials
+    ) as mock_credentials, \
+         patch.object(scan_orchestrator, "AWSClient"), \
+         patch.object(scan_orchestrator, "IAMScanner") as mock_iam, \
+         patch.object(scan_orchestrator, "EC2Scanner") as mock_ec2, \
+         patch.object(scan_orchestrator, "RDSScanner") as mock_rds, \
+         patch.object(scan_orchestrator, "S3Scanner") as mock_s3, \
+         patch.object(scan_orchestrator, "CloudTrailScanner") as mock_cloudtrail, \
+         patch.object(scan_orchestrator, "EBSScanner") as mock_ebs, \
+         patch.object(scan_orchestrator, "RiskScoringService"), \
+         patch.object(scan_orchestrator, "save_scan_results") as mock_save:
+
+        sample_finding = MagicMock()
+        sample_finding.resource_name = "test-user"
+
+        mock_iam.return_value.scan.return_value = [sample_finding]
+
+        mock_ec2.return_value.scan.return_value = []
+        mock_rds.return_value.scan.return_value = []
+        mock_s3.return_value.scan.return_value = []
+        mock_cloudtrail.return_value.scan.return_value = []
+        mock_ebs.return_value.scan.return_value = []
+
+        if simulate_rds_failure:
+            mock_rds.return_value.scan.side_effect = Exception(
+                "Simulated RDS scan failure"
+            )
+
         mock_scan = MagicMock()
         mock_scan.id = 101
-        mock_scan.status = "PARTIAL"
+        mock_scan.status = (
+            "PARTIAL" if simulate_rds_failure else "COMPLETED"
+        )
         mock_scan.risk_score = 80.0
+
         mock_save.return_value = mock_scan
 
-        # Execute the orchestrator.
-        scan, all_findings, scanner_errors = run_full_scan(
-            region="us-east-1"
+        scan, findings, scanner_errors = scan_orchestrator.run_full_scan(
+            db=db,
+            aws_connection=aws_connection
         )
 
-    # Verify the scan status and recorded failure.
+        return (
+            scan,
+            findings,
+            scanner_errors,
+            db,
+            aws_connection,
+            mock_credentials,
+            mock_save,
+            mock_iam,
+            mock_ec2,
+            mock_rds,
+            mock_s3,
+            mock_cloudtrail,
+            mock_ebs,
+            sample_finding
+        )
+
+
+def test_scan_partial_when_scanner_fails():
+
+    (
+        scan,
+        findings,
+        scanner_errors,
+        db,
+        connection,
+        mock_credentials,
+        mock_save,
+        mock_iam,
+        mock_ec2,
+        mock_rds,
+        mock_s3,
+        mock_cloudtrail,
+        mock_ebs,
+        sample_finding
+    ) = run_mock_scan(simulate_rds_failure=True)
+
     assert scan.status == "PARTIAL"
+
     assert "MagicMock" in scanner_errors
     assert scanner_errors["MagicMock"] == "Simulated RDS scan failure"
 
-    # Verify the successful IAM finding was retained.
-    assert len(all_findings) == 1
-    assert all_findings[0] is sample_finding
+    assert len(findings) == 1
+    assert findings[0] is sample_finding
 
-    # Verify scanners after RDS still ran.
+    # Scanners after RDS must still execute.
     mock_s3.return_value.scan.assert_called_once()
     mock_cloudtrail.return_value.scan.assert_called_once()
     mock_ebs.return_value.scan.assert_called_once()
 
-    # Verify results were saved with PARTIAL status.
-    mock_save.assert_called_once()
-    assert mock_save.call_args.kwargs["status"] == "PARTIAL"
-
-    # Verify the database session was closed.
-    mock_db.close.assert_called_once()
-
-
-@patch("app.services.scan_orchestrator.SessionLocal")
-@patch("app.services.scan_orchestrator.save_scan_results")
-@patch("app.services.scan_orchestrator.EBSScanner")
-@patch("app.services.scan_orchestrator.CloudTrailScanner")
-@patch("app.services.scan_orchestrator.S3Scanner")
-@patch("app.services.scan_orchestrator.RDSScanner")
-@patch("app.services.scan_orchestrator.EC2Scanner")
-@patch("app.services.scan_orchestrator.IAMScanner")
-@patch("app.services.scan_orchestrator.AWSClient")
-def test_scan_completed_when_all_scanners_succeed(
-    mock_aws_client,
-    mock_iam,
-    mock_ec2,
-    mock_rds,
-    mock_s3,
-    mock_cloudtrail,
-    mock_ebs,
-    mock_save,
-    mock_session,
-):
-    # Mock the database session.
-    mock_db = mock_session.return_value
-
-    # Make every scanner succeed without findings.
-    mock_iam.return_value.scan.return_value = []
-    mock_ec2.return_value.scan.return_value = []
-    mock_rds.return_value.scan.return_value = []
-    mock_s3.return_value.scan.return_value = []
-    mock_cloudtrail.return_value.scan.return_value = []
-    mock_ebs.return_value.scan.return_value = []
-
-    # Mock the saved scan record.
-    mock_scan = MagicMock()
-    mock_scan.id = 102
-    mock_scan.status = "COMPLETED"
-    mock_scan.risk_score = None
-    mock_save.return_value = mock_scan
-
-    # Execute the orchestrator.
-    scan, all_findings, scanner_errors = run_full_scan(
-        region="us-east-1"
+    # Verify temporary credentials were requested.
+    mock_credentials.assert_called_once_with(
+        role_arn=connection.role_arn,
+        external_id=connection.external_id,
+        region=connection.region
     )
 
-    # Verify successful completion.
+    # Verify scan results were saved.
+    mock_save.assert_called_once()
+
+    assert mock_save.call_args.kwargs["status"] == "PARTIAL"
+    assert mock_save.call_args.kwargs["aws_connection_id"] == connection.id
+
+    # The orchestrator must not close the caller's database session.
+    db.close.assert_not_called()
+
+
+def test_scan_completed_when_all_scanners_succeed():
+
+    (
+        scan,
+        findings,
+        scanner_errors,
+        db,
+        connection,
+        mock_credentials,
+        mock_save,
+        mock_iam,
+        mock_ec2,
+        mock_rds,
+        mock_s3,
+        mock_cloudtrail,
+        mock_ebs,
+        sample_finding
+    ) = run_mock_scan(simulate_rds_failure=False)
+
     assert scan.status == "COMPLETED"
     assert scanner_errors == {}
-    assert all_findings == []
 
-    # Verify all six scanners ran.
+    assert len(findings) == 1
+
+    # Verify all six scanners executed.
     mock_iam.return_value.scan.assert_called_once()
     mock_ec2.return_value.scan.assert_called_once()
     mock_rds.return_value.scan.assert_called_once()
@@ -136,9 +163,10 @@ def test_scan_completed_when_all_scanners_succeed(
     mock_cloudtrail.return_value.scan.assert_called_once()
     mock_ebs.return_value.scan.assert_called_once()
 
-    # Verify results were saved with COMPLETED status.
+    # Verify results were saved against the selected connection.
     mock_save.assert_called_once()
-    assert mock_save.call_args.kwargs["status"] == "COMPLETED"
 
-    # Verify the database session was closed.
-    mock_db.close.assert_called_once()
+    assert mock_save.call_args.kwargs["status"] == "COMPLETED"
+    assert mock_save.call_args.kwargs["aws_connection_id"] == connection.id
+
+    db.close.assert_not_called()

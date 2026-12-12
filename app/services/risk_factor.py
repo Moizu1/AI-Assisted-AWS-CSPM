@@ -4,6 +4,7 @@ class RiskFactorService:
 
         # IAM
         ("IAM User", "MFA ENABLED"): (3, 5, 4),
+        ("IAM Account", "Password Policy Not Configured"): (2, 5, 3),
         ("IAM Account", "Minimum Password Length"): (2, 5, 3),
         ("IAM Account", "Require Uppercase Characters"): (2, 5, 3),
         ("IAM Account", "Require Lowercase Characters"): (2, 5, 3),
