@@ -46,9 +46,22 @@ class IAMScanner:
             error_code = error.response.get("Error", {}).get("Code")
 
             if error_code == "NoSuchEntity":
-               policy = {}
+                return [
+                    Finding(
+                        resource_type="IAM Account",
+                        resource_name="Account Password Policy",
+                        check="Password Policy Not Configured",
+                        severity="High",
+                        recommendation=(
+                            "Configure an IAM password policy requiring at least "
+                            "14 characters, uppercase and lowercase characters, "
+                            "numbers, symbols, password reuse prevention, and "
+                            "appropriate expiration settings."
+                        )
+                    )
+                ]
             else:
-               raise
+                raise
 
         minimum_password_length = policy.get("MinimumPasswordLength", 0)
         if minimum_password_length < 14:

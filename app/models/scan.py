@@ -1,14 +1,29 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Float, Integer, String
-from app.database.database import Base
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    ForeignKey
+)
 from sqlalchemy.orm import relationship
+
+from app.database.database import Base
 
 
 class Scan(Base):
     __tablename__ = "scans"
 
     id = Column(Integer, primary_key=True, index=True)
+
+    aws_connection_id = Column(
+        Integer,
+        ForeignKey("aws_connections.id"),
+        nullable=True,
+        index=True
+    )
 
     started_at = Column(
         DateTime(timezone=True),
@@ -48,8 +63,9 @@ class Scan(Base):
         String,
         nullable=True
     )
+
     findings = relationship(
-    "FindingRecord",
-    back_populates="scan",
-    cascade="all, delete-orphan",
+        "FindingRecord",
+        back_populates="scan",
+        cascade="all, delete-orphan"
     )

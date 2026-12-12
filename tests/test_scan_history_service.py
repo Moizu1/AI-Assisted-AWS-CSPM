@@ -1,6 +1,5 @@
 from datetime import datetime, timezone, timedelta
 
-from app.database.database import SessionLocal
 from app.models.scan import Scan
 from app.models.finding_record import FindingRecord
 from app.services.scan_history_service import (
@@ -10,14 +9,11 @@ from app.services.scan_history_service import (
 )
 
 
-def test_get_scan_history():
-    db = SessionLocal()
+def test_get_scan_history(db):
     older_id = None
     newer_id = None
 
     try:
-        # Use future dates so existing database records
-        # cannot push these test scans outside the limit.
         now = datetime.now(timezone.utc) + timedelta(days=365)
 
         older_scan = Scan(
@@ -59,11 +55,9 @@ def test_get_scan_history():
             db.query(Scan).filter(Scan.id == older_id).delete()
 
         db.commit()
-        db.close()
 
 
-def test_get_scan_by_id():
-    db = SessionLocal()
+def test_get_scan_by_id(db):
     scan_id = None
 
     try:
@@ -91,23 +85,14 @@ def test_get_scan_by_id():
             db.query(Scan).filter(Scan.id == scan_id).delete()
             db.commit()
 
-        db.close()
+
+def test_get_scan_by_id_not_found(db):
+    result = get_scan_by_id(db, -1)
+
+    assert result is None
 
 
-def test_get_scan_by_id_not_found():
-    db = SessionLocal()
-
-    try:
-        result = get_scan_by_id(db, -1)
-
-        assert result is None
-
-    finally:
-        db.close()
-
-
-def test_get_findings_by_scan_id():
-    db = SessionLocal()
+def test_get_findings_by_scan_id(db):
     scan_id = None
 
     try:
@@ -161,16 +146,8 @@ def test_get_findings_by_scan_id():
 
             db.commit()
 
-        db.close()
 
+def test_get_findings_by_scan_id_returns_empty_list(db):
+    findings = get_findings_by_scan_id(db, -1)
 
-def test_get_findings_by_scan_id_returns_empty_list():
-    db = SessionLocal()
-
-    try:
-        findings = get_findings_by_scan_id(db, -1)
-
-        assert findings == []
-
-    finally:
-        db.close()
+    assert findings == []

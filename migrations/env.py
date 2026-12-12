@@ -21,6 +21,7 @@ from app.models.scan import Scan
 from app.models.finding_record import FindingRecord
 from app.models.user import User
 from app.models.audit_log import AuditLog
+from app.models.aws_connection import AWSConnection
 
 # Get Alembic configuration
 config = context.config
